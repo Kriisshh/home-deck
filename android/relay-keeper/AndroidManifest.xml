@@ -4,8 +4,8 @@
      which made Home Deck's notifications and Wolow time out. Starts on boot; no UI beyond one screen. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.kriisshh.homedeck.keeper"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="2"
+    android:versionName="1.1">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />

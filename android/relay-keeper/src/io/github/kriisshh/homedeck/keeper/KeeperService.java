@@ -45,6 +45,61 @@ public class KeeperService extends Service {
         wifiLock.setReferenceCounted(false);
         wifiLock.acquire();
         startPinger();
+        startWatchdog();
+    }
+
+    // After weeks connected, the Wi-Fi link sometimes stalls: Android still shows it as connected,
+    // but nothing gets through, not even to the router. Every minute, ping the router; after three
+    // failures in a row, switch Wi-Fi off and on, which brings it back.
+    private static final int WATCH_MS = 60_000;
+    private static final int WATCH_FAILS = 3;
+
+    private void startWatchdog() {
+        Thread t = new Thread(() -> {
+            int fails = 0;
+            Boolean last = null;
+            while (pinging) {
+                try {
+                    Thread.sleep(last == null ? 10_000 : WATCH_MS); // first check soon after start
+                } catch (InterruptedException e) {
+                    break;
+                }
+                java.net.InetAddress gw = gateway();
+                if (gw == null) { fails = 0; continue; } // not on Wi-Fi at all: Android handles that
+                boolean ok = routerAnswers(gw);
+                if (last == null || last != ok) android.util.Log.i("RelayKeeper", "router check: " + (ok ? "answers" : "no answer"));
+                last = ok;
+                fails = ok ? 0 : fails + 1;
+                if (fails < WATCH_FAILS) continue;
+                android.util.Log.w("RelayKeeper", "router unreachable for " + fails + " checks - reconnecting Wi-Fi");
+                WifiManager wm = getApplicationContext().getSystemService(WifiManager.class);
+                wm.setWifiEnabled(false);
+                try { Thread.sleep(4000); } catch (InterruptedException e) { break; }
+                wm.setWifiEnabled(true);
+                fails = 0;
+                try { Thread.sleep(60_000); } catch (InterruptedException e) { break; } // let it reconnect
+            }
+        }, "keeper-watchdog");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** True if the router answers on its web port: a connection or a refusal both prove the link works. */
+    private static boolean routerAnswers(java.net.InetAddress gw) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress(gw, 80), 3000);
+                return true;
+            } catch (java.net.ConnectException e) {
+                String m = String.valueOf(e.getMessage());
+                if (m.contains("ECONNREFUSED") || m.contains("refused")) return true; // it answered "no"
+            } catch (java.net.SocketTimeoutException | java.net.NoRouteToHostException e) {
+                // no answer at all: try once more, then count it as a failure
+            } catch (Exception e) {
+                return true; // can't tell: don't touch Wi-Fi
+            }
+        }
+        return false;
     }
 
     // Samsung's Wi-Fi driver ignores the lock's "no power saving" request, but its chip stays awake
